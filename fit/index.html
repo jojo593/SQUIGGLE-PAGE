@@ -157,8 +157,13 @@ function heat(s){ // % -> rgb
   return stops[stops.length-1][1].map(v=>v/255);
 }
 
-// Sizes with simulation data. Add 'S' and 'L' here once their sims are packed.
-const SIZE_FILES = { M: ['fitmeta.json', 'fitdata.json'] };
+// Sizes with simulation data. Each size's files are written by tools/pack_fit.py.
+const SIZE_FILES = {
+  S: ['fitmeta_S.json', 'fitdata_S.json'],
+  M: ['fitmeta.json', 'fitdata.json'],
+  L: ['fitmeta_L.json', 'fitdata_L.json'],
+};
+const SIZE_ORDER = ['S', 'M', 'L'];
 const QS = new URLSearchParams(location.search);
 const SIZE = SIZE_FILES[QS.get('size')] ? QS.get('size') : 'M';
 $('szl').textContent = SIZE;
@@ -234,6 +239,7 @@ const startFit = async () => {
     const chestTxt = ease > 10 ? 'Relaxed through the chest, with plenty of room to move.'
       : ease > 5 ? 'A fitted feel: sits close through the chest without pulling.'
       : ease > 0 ? 'Close fit: hugs your chest and shows your shape.'
+      : SIZE === 'L' ? 'Snug across the chest, even in our largest size.'
       : 'Snug across the chest. If you like more room, try the next size up.';
     const F = frames(h, w); let hemY = 0;
     for(const [b,hh,wt] of F) hemY += wt*M.notes[key(b,hh)].hem_y;
@@ -258,7 +264,10 @@ const startFit = async () => {
     } else col.fill(1);
     tee.geometry.attributes.color.needsUpdate = true;
     const ch = chestEst(h, w), outH = h<HMIN||h>HMAX, outW = ch < M.chest[0]-0.5 || ch > M.chest[2]+0.5;
-    $('warn').textContent = ch > M.chest[2]+0.5 ? 'The M will be tight on you. We recommend sizing up. Showing our fullest body shape.' : outH || outW ? 'Showing the closest body shape we have for this height and weight.' : '';
+    const up = SIZE_ORDER[SIZE_ORDER.indexOf(SIZE)+1], down = SIZE_ORDER[SIZE_ORDER.indexOf(SIZE)-1];
+    $('warn').textContent = ch > M.chest[2]+0.5 ? `The ${SIZE} will be tight on you.${up && SIZE_FILES[up] ? ` We recommend size ${up}.` : ''} Showing our fullest body shape.`
+      : ch < M.chest[0]-0.5 && down && SIZE_FILES[down] ? `The ${SIZE} will be loose on you. Size ${down} may suit you better. Showing our slimmest body shape.`
+      : outH || outW ? 'Showing the closest body shape we have for this height and weight.' : '';
     $('notes').innerHTML = notesFor().map(([k,v]) => `<div class="note"><b>${k}</b><span>${v}</span></div>`).join('');
         dirty = true;
   }
