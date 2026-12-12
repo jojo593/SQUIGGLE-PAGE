@@ -6,7 +6,8 @@
 <title>Fitted tee fit check</title>
 <meta name="claude:search" content="Interactive 3D fit viewer for a fitted cotton jersey tee in size M. Move height and weight sliders and the tee re-drapes on an avatar, blending between CLO 3D simulations. Includes plain-language fit notes. A virtual fitting room or size and fit preview tool.">
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e0e0e);--ink:light-dark(#111111,#f2f2f2);--grey:light-dark(#6b6b6b,#9a9a9a);--line:light-dark(#e4e4e4,#2a2a2a);--accent:#ffef00;--stage:light-dark(#f3f3f3,#181818)}
+:root{color-scheme:dark;--bg:transparent;--ink:#f2f2f2;--grey:#b5b5b5;--line:rgba(255,255,255,.28);--accent:#ffef00;--stage:transparent}
+html,body{background:transparent!important}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:700 16px/1.5 "Helvetica Neue",Helvetica,Arial,sans-serif;overflow-x:clip}
@@ -29,7 +30,7 @@ main{max-width:1240px;margin:0 auto;padding:8px 16px 32px;display:grid;grid-temp
 </style>
 <header>
   <h1>See how it fits</h1>
-  <p>Fitted tee · size M</p>
+  <p>Fitted tee · size <span id="szl">M</span></p>
 </header>
 <main>
 <section id="stage" aria-label="3D fit preview">
@@ -52,7 +53,7 @@ input:focus-visible,button:focus-visible{outline:3px solid var(--ink)!important}
 .row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 input[type=number]{font:inherit;font-size:16px;width:96px;padding:10px;border:2px solid var(--ink);background:var(--bg);color:var(--ink)}
 button{font:inherit;font-weight:700;min-height:44px;padding:10px 16px;border:2px solid var(--ink);background:var(--bg);color:var(--ink);cursor:pointer}
-button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button[aria-pressed=true]{background:var(--ink);color:#111}
 button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
 .notes{border-top:3px solid var(--ink);padding-top:12px}
 .note{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--line)}
@@ -69,6 +70,11 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 .readout{display:flex;gap:18px;align-items:baseline;flex-wrap:wrap}
 .inputs{display:flex;gap:16px;flex-wrap:wrap;margin-top:10px}
 .inputs label{font-weight:600;font-size:14px;margin:0 0 4px}
+.sizes{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.sizes button{min-height:36px;padding:4px;font-size:14px;background:transparent}
+.sizes button[aria-pressed=true]{background:var(--accent);color:#111;border-color:var(--accent)}
+.sizes button:disabled{opacity:.4;cursor:not-allowed}
+#sznote:empty{display:none}
 /* narrow embed layout: one column, 3D on top, condensed controls */
 header{max-width:440px;padding:12px 12px 6px;border-top-width:4px;gap:2px 12px}
 header h1{font-size:24px}
@@ -95,6 +101,10 @@ button{min-height:34px;padding:4px 10px;font-size:13px;border-width:1.5px}
 .fixed{font-size:11px;margin:4px 0 0;line-height:1.35}
 </style>
 <aside>
+  <div class="sizes" role="group" aria-label="Size">
+    <button type="button" data-size="S">Small</button><button type="button" data-size="M">Medium</button><button type="button" data-size="L">Large</button>
+  </div>
+  <div id="sznote" class="fixed"></div>
   <div>
     <div class="slider">
       <div class="srow"><label for="hs">Height</label><div class="val"><input type="number" id="hn" min="150" max="200" step="1" value="170" aria-label="Height in cm"><span>cm</span></div></div>
@@ -147,9 +157,21 @@ function heat(s){ // % -> rgb
   return stops[stops.length-1][1].map(v=>v/255);
 }
 
+// Sizes with simulation data. Add 'S' and 'L' here once their sims are packed.
+const SIZE_FILES = { M: ['fitmeta.json', 'fitdata.json'] };
+const QS = new URLSearchParams(location.search);
+const SIZE = SIZE_FILES[QS.get('size')] ? QS.get('size') : 'M';
+$('szl').textContent = SIZE;
+for (const btn of document.querySelectorAll('.sizes button')) {
+  const sz = btn.dataset.size;
+  btn.setAttribute('aria-pressed', sz === SIZE ? 'true' : 'false');
+  if (!SIZE_FILES[sz]) { btn.disabled = true; btn.title = 'Coming soon'; }
+  btn.onclick = () => { if (sz !== SIZE && SIZE_FILES[sz]) { const q = new URLSearchParams(location.search); q.set('size', sz); q.set('autoload', ''); location.search = q.toString(); } };
+}
+if (Object.keys(SIZE_FILES).length < 3) $('sznote').textContent = 'Small and Large previews coming soon.';
 const startFit = async () => {
   let M, buf;
-  try { M = await (await fetch('fitmeta.json')).json(); buf = await loadBin('fitdata.json', M.jsonBytes); }
+  try { const f = SIZE_FILES[SIZE]; M = await (await fetch(f[0])).json(); buf = await loadBin(f[1], M.jsonBytes); }
   catch(e){ $('load').textContent = 'Could not load fit data.'; return; }
   $('load').textContent = 'Building…';
   const H = M.heights, B = M.builds, HMIN = H[0], HMAX = H[H.length-1];
