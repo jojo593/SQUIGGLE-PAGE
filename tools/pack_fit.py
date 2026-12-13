@@ -49,6 +49,7 @@ STRAIN_MIN, STRAIN_STEP = -20.0, 0.5  # byte = (strain% - MIN) / STEP
 AVATAR_PARTS = {'body', 'eye_L', 'eye_R', 'eyelash_L', 'eyelash_R', 'tooth'}
 JEANS_CELL = 0.6  # cm, vertex clustering cell for the jeans
 JEANS_COLOUR = '#404042'
+JEANS_TOP = 0.563  # waistband top as a share of body height (jojo's low-waist anchor)
 
 # ---------------------------------------------------------------- GLB reading
 _CT = {5126: np.float32, 5125: np.uint32, 5123: np.uint16, 5121: np.uint8}
@@ -145,8 +146,19 @@ def read_sim(path):
             p, _, idx = g.mesh(ni)
             jP.append(p); jI.append(idx + off); off += len(p)
     jeans = (np.concatenate(jP), np.concatenate(jI)) if jP else None
+    if jeans is not None:
+        jeans = (anchor_jeans(jeans[0], bp), jeans[1])
     return dict(gP=np.concatenate(P), gU=np.concatenate(U), gI=np.concatenate(I),
                 pieces=pieces, bP=bp, bI=bidx, jeans=jeans)
+
+def anchor_jeans(P, body):
+    """Put every sim's jeans at the same body point: waistband top at JEANS_TOP of body height,
+    hem on the floor. CLO placement varies by a few cm between sims; this evens it out."""
+    floor, H = body[:, 1].min(), body[:, 1].max() - body[:, 1].min()
+    lo, top = P[:, 1].min(), np.percentile(P[:, 1], 99.95)
+    a = (floor + JEANS_TOP * H - floor) / (top - lo)
+    P = P.copy(); P[:, 1] = floor + (P[:, 1] - lo) * a
+    return P
 
 def simplify(P, I, cell):
     """Vertex clustering: merge vertices in the same cell, drop collapsed or repeated triangles."""
