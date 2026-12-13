@@ -4,7 +4,8 @@ Runs on packed fit data (after pack_fit.py, before fix_jeans.py). One clean jean
 (SOURCE) is carried onto every avatar by deformation transfer: each jeans point moves with
 the nearest K avatar skin points (hands and forearms left out). The avatars share one mesh,
 so this follows height, build and pose, and every sim's jeans share one mesh too, which lets
-the viewer blend them with the same weights as the tee. Then run fix_jeans.py.
+the viewer blend them with the same weights as the tee. Each is then pinned: hem on the
+floor, waistband top at JEANS_TOP of body height. Then run fix_jeans.py.
 Needs numpy and scipy.  Usage: python tools/same_jeans.py fit SOURCE.bin SOURCE_META.json [SOURCE_KEY]
 """
 import base64, json, sys
@@ -13,6 +14,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 K = 12
+JEANS_TOP = 0.563  # waistband top at this share of body height, hem on the floor (agreed with jojo, ±2 cm)
 
 def load(fit, suf):
     m = json.loads((fit / f'fitmeta{suf}.json').read_text())
@@ -58,6 +60,9 @@ def main(fit, src_bin, src_meta, src_key='REG_180'):
         for k, fj in m['jeans']['files'].items():
             B1 = deq(m, buf, m['bCount'], m['layout']['bPos'][k])
             Q = P + (w[..., None] * (B1[nn] - B0[nn])).sum(1)
+            floor, H = B1[:, 1].min(), np.ptp(B1[:, 1])  # pin: hem on the floor, waistband top at JEANS_TOP
+            lo, top = Q[:, 1].min(), np.percentile(Q[:, 1], 99.9)
+            Q[:, 1] = floor + (Q[:, 1] - lo) * (JEANS_TOP * H) / (top - lo)
             q = (np.round((Q - qmin) / qs) - 32768).clip(-32768, 32767).astype('<i2').tobytes()
             data = q + b'\0' * ((-len(q)) % 4) + I.astype('<u2').tobytes()
             (fit / m['jeans']['dir'] / fj['name']).write_bytes(data)

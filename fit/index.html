@@ -215,41 +215,30 @@ const startFit = async () => {
   tee.frustumCulled = body.frustumCulled = false;
   scene.add(body, tee);
 
-  // jeans: every sim's jeans share one mesh (tools/same_jeans.py), so they are blended with the
-  // same weights as the tee. Each sim's positions are loaded on demand.
-  const J = M.jeans, jCache = {}, jPos = {};
+  // jeans: one simplified mesh per sim, loaded on demand; the nearest sim is shown, stretched to the slider height
+  const J = M.jeans, jCache = {};
   const jeans = J ? new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({color:new THREE.Color(J.colour).convertSRGBToLinear(), roughness:0.92, side:THREE.DoubleSide})) : null;
-  let jeansF = null, jReady = false;
-  if(jeans){ jeans.frustumCulled = false; jeans.visible = false; scene.add(jeans); }
-  function jeansLoad(k){
+  let jeansWant = null;
+  if(jeans){ jeans.frustumCulled = false; scene.add(jeans); }
+  function jeansGeom(k){
     if(!jCache[k]) jCache[k] = fetch(`${J.dir}/${J.files[k].name}`, FRESH).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(ab => {
-      const f = J.files[k];
-      jPos[k] = new Int16Array(ab, 0, f.count*3);
-      if(!jReady){
-        const g = jeans.geometry;
-        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(f.count*3), 3));
-        g.setIndex(new THREE.BufferAttribute(new Uint16Array(ab, Math.ceil(f.count*6/4)*4, f.tris*3), 1));
-        jReady = true;
-      }
-      if(jeansF) blendJeans(jeansF);
+      const f = J.files[k], q = new Int16Array(ab, 0, f.count*3), P = new Float32Array(f.count*3);
+      for(let i=0;i<P.length;i+=3) for(let c=0;c<3;c++) P[i+c] = M.qmin[c] + (q[i+c]+32768)*M.qscale[c];
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+      g.setIndex(new THREE.BufferAttribute(new Uint16Array(ab, Math.ceil(f.count*6/4)*4, f.tris*3), 1));
+      g.computeVertexNormals(); return g;
     }).catch(e => { delete jCache[k]; throw e; });
     return jCache[k];
   }
-  function blendJeans(F){
-    const have = F.filter(([b,hh]) => jPos[key(b,hh)]);
-    if(!jReady || !have.length) return;
-    const tot = have.reduce((s, f) => s + f[2], 0);
-    const P = jeans.geometry.attributes.position.array; P.fill(0);
-    for(const [b,hh,wt] of have){ const q = jPos[key(b,hh)], w = wt/tot; for(let i=0;i<P.length;i++) P[i] += w*q[i]; }
-    for(let i=0;i<P.length;i+=3) for(let c=0;c<3;c++) P[i+c] = M.qmin[c] + (P[i+c]+32768)*M.qscale[c];
-    jeans.geometry.attributes.position.needsUpdate = true; jeans.geometry.computeVertexNormals();
-    jeans.visible = true; dirty = true;
-  }
   function updateJeans(F){
     if(!jeans) return;
-    jeansF = F;
-    for(const [b,hh] of F) jeansLoad(key(b,hh)).catch(() => {});
-    blendJeans(F);
+    let best = F[0]; for(const f of F) if(f[2] > best[2]) best = f;
+    const k = key(best[0], best[1]);
+    jeans.scale.set(1, Math.min(HMAX, Math.max(HMIN, h)) / H[best[1]], 1);
+    if(k === jeansWant) return;
+    jeansWant = k;
+    jeansGeom(k).then(g => { if(jeansWant === k){ jeans.geometry = g; dirty = true; } }).catch(() => {});
   }
 
   // blend weights over the build x height grid (bilinear)
