@@ -3,11 +3,21 @@
 
 Usage:
   python3 tools/pack_fit.py --size L --glb-dir ~/Downloads --out fit/
+  python3 tools/pack_fit.py --size M --glb-dir ~/Downloads --out fit/ --prefix FIT3
 
-Reads the 27 exports for one size, named FIT2_H{height}_{SLIM|REG|FULL}_{size}.glb
-(size M may also be named without the suffix), checks them, and writes
+Reads the 27 exports for one size, named {prefix}_H{height}_{SLIM|REG|FULL}_{size}.glb
+(prefix FIT2 by default; size M may also be named without the suffix), checks them,
+and writes
   fit/fitmeta_{size}.json and fit/fitdata_{size}.json
 (size M writes fitmeta.json and fitdata.json, the names the live page uses).
+
+FIT3 exports also carry the jeans the avatar wears. Every mesh that is not a tee
+piece or part of the avatar is taken as jeans. The jeans are re-meshed by CLO in
+every sim (their pattern is graded per build and lengthened per height), so they
+cannot be blended like the tee. Each sim's jeans are welded into one mesh,
+simplified by vertex clustering (JEANS_CELL cm) and written on their own to
+  fit/jeans_{size}/{BUILD}_{height}.bin
+which the viewer loads only for the sim nearest the shopper.
 
 Checks, any of which stops the run:
   * every height x build export is present
@@ -36,6 +46,9 @@ GRADED = {
 TOL = {'chest_garment': 1.0, 'length': 1.0, 'sleeve': 0.5}  # GRADED SPEC TOL +/-
 HEIGHT_TOL = 1.0
 STRAIN_MIN, STRAIN_STEP = -20.0, 0.5  # byte = (strain% - MIN) / STEP
+AVATAR_PARTS = {'body', 'eye_L', 'eye_R', 'eyelash_L', 'eyelash_R', 'tooth'}
+JEANS_CELL = 0.6  # cm, vertex clustering cell for the jeans
+JEANS_COLOUR = '#404042'
 
 # ---------------------------------------------------------------- GLB reading
 _CT = {5126: np.float32, 5125: np.uint32, 5123: np.uint16, 5121: np.uint8}
@@ -126,8 +139,27 @@ def read_sim(path):
         pieces[name] = [off, off + len(p)]
         P.append(p); U.append(uv); I.append(idx + off); off += len(p)
     bp, _, bidx = g.mesh(g.node('body'))
+    jP, jI, off = [], [], 0
+    for ni, n in enumerate(g.j['nodes']):
+        if 'mesh' in n and n.get('name') not in PIECES and n.get('name') not in AVATAR_PARTS:
+            p, _, idx = g.mesh(ni)
+            jP.append(p); jI.append(idx + off); off += len(p)
+    jeans = (np.concatenate(jP), np.concatenate(jI)) if jP else None
     return dict(gP=np.concatenate(P), gU=np.concatenate(U), gI=np.concatenate(I),
-                pieces=pieces, bP=bp, bI=bidx)
+                pieces=pieces, bP=bp, bI=bidx, jeans=jeans)
+
+def simplify(P, I, cell):
+    """Vertex clustering: merge vertices in the same cell, drop collapsed or repeated triangles."""
+    key = np.floor((P - P.min(0)) / cell).astype(np.int64)
+    _, cid = np.unique(key, axis=0, return_inverse=True)
+    cid = cid.ravel()
+    n = cid.max() + 1
+    Q = np.zeros((n, 3)); np.add.at(Q, cid, P)
+    Q /= np.bincount(cid, minlength=n)[:, None]
+    T = cid[I.reshape(-1, 3)]
+    T = T[(T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 2] != T[:, 0])]
+    keep = np.sort(np.unique(np.sort(T, 1), axis=0, return_index=True)[1])
+    return Q, T[keep].ravel()
 
 def strain(P, U, I, n):
     """Per-vertex strain %: largest stretch of any edge at the vertex vs the flat pattern."""
@@ -159,10 +191,10 @@ def pattern_measure(sim):
     return {'chest_garment': 2 * span('FRONT', 0), 'length': span('FRONT', 1), 'sleeve': span('SLEEVE', 1)}
 
 # ---------------------------------------------------------------- main
-def find(glb_dir, size, h, b):
-    names = [f'FIT2_H{h}_{b}_{size}.glb', f'FIT2_H{h}_{b}{size}.glb']
+def find(glb_dir, size, h, b, prefix='FIT2'):
+    names = [f'{prefix}_H{h}_{b}_{size}.glb', f'{prefix}_H{h}_{b}{size}.glb']
     if size == 'M':
-        names.append(f'FIT2_H{h}_{b}.glb')
+        names.append(f'{prefix}_H{h}_{b}.glb')
     for nm in names:
         p = os.path.join(glb_dir, nm)
         if os.path.exists(p):
@@ -174,6 +206,7 @@ def main():
     ap.add_argument('--size', required=True, choices=sorted(GRADED))
     ap.add_argument('--glb-dir', required=True)
     ap.add_argument('--out', default='fit')
+    ap.add_argument('--prefix', default='FIT2', help='export name prefix: FIT2 (tee only) or FIT3 (tee over jeans)')
     ap.add_argument('--check-only', action='store_true', help='run the checks, write nothing')
     args = ap.parse_args()
     size, problems = args.size, []
@@ -181,9 +214,9 @@ def main():
     paths = {}
     for b in BUILDS:
         for h in HEIGHTS:
-            p = find(args.glb_dir, size, h, b)
+            p = find(args.glb_dir, size, h, b, args.prefix)
             if p: paths[(b, h)] = p
-            else: problems.append(f'missing export FIT2_H{h}_{b}_{size}.glb')
+            else: problems.append(f'missing export {args.prefix}_H{h}_{b}_{size}.glb')
     if problems:
         sys.exit('\n'.join(['STOP:'] + problems))
 
@@ -199,6 +232,8 @@ def main():
                                 '(pattern or particle distance changed between sims)')
             if len(s['bP']) != len(ref['bP']) or not np.array_equal(s['bI'], ref['bI']):
                 problems.append(f'{tag}: avatar mesh differs')
+        if (s['jeans'] is None) != (ref['jeans'] is None):
+            problems.append(f'{tag}: jeans present in some exports and not others')
         ah = s['bP'][:, 1].max() - s['bP'][:, 1].min()
         if abs(ah - h) > HEIGHT_TOL:
             problems.append(f'{tag}: avatar is {ah:.1f} cm tall, expected {h}')
@@ -217,7 +252,8 @@ def main():
     if args.check_only:
         print('All checks passed.'); return
 
-    allP = np.concatenate([np.r_[s['gP'], s['bP']] for s in sims.values()])
+    allP = np.concatenate([np.r_[s['gP'], s['bP']]
+                           for s in sims.values()] + [s['jeans'][0] for s in sims.values() if s['jeans'] is not None])
     qmin = allP.min(0); qscale = (allP.max(0) - qmin) / 65535.0
     def q16(P):
         return (np.round((P - qmin) / qscale) - 32768).clip(-32768, 32767).astype('<i2').tobytes()
@@ -238,6 +274,23 @@ def main():
             layout['gStrain'][k] = put(np.round((st - STRAIN_MIN) / STRAIN_STEP).clip(0, 255).astype(np.uint8).tobytes())
             notes[k] = {'hem_y': hem_y(s), 'strain_p50': float(np.median(st))}
 
+    jeans = None
+    if ref['jeans'] is not None:
+        jdir = f'jeans_{size}'
+        os.makedirs(os.path.join(args.out, jdir), exist_ok=True)
+        jeans = {'dir': jdir, 'colour': JEANS_COLOUR, 'files': {}}
+        for (b, h), s in sims.items():
+            P, I = simplify(*s['jeans'], JEANS_CELL)
+            if len(P) > 65535:
+                sys.exit(f'STOP: jeans {b}_{h} still has {len(P)} vertices after simplifying; raise JEANS_CELL')
+            name = f'{b}_{h}.bin'
+            data = q16(P)
+            while len(data) % 4: data += b'\0'
+            data += I.astype('<u2').tobytes()
+            with open(os.path.join(args.out, jdir, name), 'wb') as f: f.write(data)
+            jeans['files'][f'{b}_{h}'] = {'name': name, 'count': len(P), 'tris': len(I) // 3, 'bytes': len(data)}
+            print(f'jeans {b}_{h}: {len(s["jeans"][0])} -> {len(P)} vertices, {len(data)/1e6:.2f} MB')
+
     data_name, meta_name = ('fitdata.json', 'fitmeta.json') if size == 'M' else (f'fitdata_{size}.json', f'fitmeta_{size}.json')
     data_json = '{"b64":"' + base64.b64encode(bytes(buf)).decode() + '"}'
     os.makedirs(args.out, exist_ok=True)
@@ -247,6 +300,8 @@ def main():
             'gCount': gCount, 'gTris': len(ref['gI']) // 3, 'bCount': bCount, 'bTris': len(ref['bI']) // 3,
             'pieces': ref['pieces'], 'layout': layout, 'notes': notes, 'bytes': len(buf),
             'spec': {'size': size, **GRADED[size], 'fabric': FABRIC}, 'jsonBytes': len(data_json)}
+    if jeans:
+        meta['jeans'] = jeans
     with open(os.path.join(args.out, meta_name), 'w') as f: json.dump(meta, f, separators=(',', ':'))
     print(f'wrote {meta_name} and {data_name} ({len(data_json)/1e6:.1f} MB)')
 
