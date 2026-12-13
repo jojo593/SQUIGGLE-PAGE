@@ -213,6 +213,32 @@ const startFit = async () => {
   tee.frustumCulled = body.frustumCulled = false;
   scene.add(body, tee);
 
+  // jeans: one simplified mesh per sim, loaded on demand; the nearest sim is shown, stretched to the slider height
+  const J = M.jeans, jCache = {};
+  const jeans = J ? new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({color:new THREE.Color(J.colour).convertSRGBToLinear(), roughness:0.92, side:THREE.DoubleSide})) : null;
+  let jeansWant = null;
+  if(jeans){ jeans.frustumCulled = false; scene.add(jeans); }
+  function jeansGeom(k){
+    if(!jCache[k]) jCache[k] = fetch(`${J.dir}/${J.files[k].name}`).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(ab => {
+      const f = J.files[k], q = new Int16Array(ab, 0, f.count*3), P = new Float32Array(f.count*3);
+      for(let i=0;i<P.length;i+=3) for(let c=0;c<3;c++) P[i+c] = M.qmin[c] + (q[i+c]+32768)*M.qscale[c];
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(P, 3));
+      g.setIndex(new THREE.BufferAttribute(new Uint16Array(ab, Math.ceil(f.count*6/4)*4, f.tris*3), 1));
+      g.computeVertexNormals(); return g;
+    }).catch(e => { delete jCache[k]; throw e; });
+    return jCache[k];
+  }
+  function updateJeans(F){
+    if(!jeans) return;
+    let best = F[0]; for(const f of F) if(f[2] > best[2]) best = f;
+    const k = key(best[0], best[1]);
+    jeans.scale.set(1, Math.min(HMAX, Math.max(HMIN, h)) / H[best[1]], 1);
+    if(k === jeansWant) return;
+    jeansWant = k;
+    jeansGeom(k).then(g => { if(jeansWant === k){ jeans.geometry = g; dirty = true; } }).catch(() => {});
+  }
+
   // blend weights over the build x height grid (bilinear)
   function seg(arr, v){ const c = Math.min(arr[arr.length-1], Math.max(arr[0], v)); let i = 0; while(i < arr.length-2 && c > arr[i+1]) i++; return [i, (c-arr[i])/(arr[i+1]-arr[i])]; }
   function buildCoord(h, w){ return seg(M.chest, chestEst(h, w)); }
@@ -258,6 +284,7 @@ const startFit = async () => {
     blendPos(tee.geometry.attributes.position.array, gP, F, M.gCount);
     blendPos(body.geometry.attributes.position.array, bP, F, M.bCount);
     for(const m of [tee, body]){ m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); }
+    updateJeans(F);
     const col = tee.geometry.attributes.color.array;
     if(heatOn){
       for(let i=0;i<M.gCount;i++){ let s = 0; for(const [b,hh,wt] of F) s += wt*(gS[key(b,hh)][i]/2 - 20); const c = heat(s); col[i*3]=c[0]; col[i*3+1]=c[1]; col[i*3+2]=c[2]; }
