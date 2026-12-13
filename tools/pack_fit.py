@@ -21,8 +21,9 @@ which the viewer loads only for the sim nearest the shopper.
 
 Checks, any of which stops the run:
   * every height x build export is present
-  * the garment mesh (pieces, vertex counts, triangles) is identical in every
-    export, and so is the avatar mesh, so the viewer can blend between them
+  * the garment mesh is identical in every export (a graded size meshed
+    differently in another CLO file is remapped through its flat pattern)
+  * the avatar mesh is identical, so the viewer can blend between exports
   * avatar height in each export is within 1 cm of the height in its name
   * the flat pattern (GLB UVs, in mm) matches the GRADED SPEC for this size:
     chest/hem (front width x 2), front length, sleeve length
@@ -160,6 +161,33 @@ def anchor_jeans(P, body):
     P = P.copy(); P[:, 1] = floor + (P[:, 1] - lo) * a
     return P
 
+def uv_map(ref, s):
+    """Where each ref tee vertex sits on s's tee: (triangle vertex ids, barycentric weights).
+    Graded sizes can be meshed differently in each CLO file, but the flat pattern (UVs, mm)
+    is the same, so each ref vertex is located on s's pattern piece by piece."""
+    tri_ids, bary = np.zeros((len(ref['gP']), 3), np.int64), np.zeros((len(ref['gP']), 3))
+    T = s['gI'].reshape(-1, 3)
+    for name in PIECES:
+        a, z = ref['pieces'][name]
+        sa, sz = s['pieces'][name]
+        t = T[(T[:, 0] >= sa) & (T[:, 0] < sz)]
+        A, B, C = s['gU'][t[:, 0]], s['gU'][t[:, 1]], s['gU'][t[:, 2]]
+        v0, v1 = B - A, C - A
+        den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+        den = np.where(np.abs(den) < 1e-12, 1e-12, den)
+        Q = ref['gU'][a:z]
+        for c in range(0, len(Q), 256):
+            q = Q[c:c + 256, None, :] - A[None]
+            w1 = (q[..., 0] * v1[:, 1] - v1[:, 0] * q[..., 1]) / den
+            w2 = (v0[:, 0] * q[..., 1] - q[..., 0] * v0[:, 1]) / den
+            w0 = 1 - w1 - w2
+            best = np.minimum(np.minimum(w0, w1), w2).argmax(1)  # containing triangle, else the nearest
+            r = np.arange(len(best))
+            w = np.clip(np.c_[w0[r, best], w1[r, best], w2[r, best]], 0, None)
+            tri_ids[a + c:a + c + len(best)] = t[best]
+            bary[a + c:a + c + len(best)] = w / w.sum(1, keepdims=True)
+    return tri_ids, bary
+
 def simplify(P, I, cell):
     """Vertex clustering: merge vertices in the same cell, drop collapsed or repeated triangles."""
     key = np.floor((P - P.min(0)) / cell).astype(np.int64)
@@ -232,16 +260,27 @@ def main():
     if problems:
         sys.exit('\n'.join(['STOP:'] + problems))
 
-    sims, ref = {}, None
+    sims, ref, maps = {}, None, {}
     for (b, h), p in paths.items():
         s = read_sim(p)
         tag = os.path.basename(p)
         if ref is None:
             ref = s
-        else:
-            if s['pieces'] != ref['pieces'] or not np.array_equal(s['gI'], ref['gI']):
-                problems.append(f'{tag}: garment mesh differs from {os.path.basename(paths[("SLIM",150)])} '
-                                '(pattern or particle distance changed between sims)')
+        elif s['pieces'] != ref['pieces'] or not np.array_equal(s['gI'], ref['gI']):
+            # Same pattern meshed differently (graded sizes in another CLO file): move this
+            # sim's tee onto the reference mesh through the flat pattern.
+            pm_s, pm_r = pattern_measure(s), pattern_measure(ref)
+            if any(abs(pm_s[k] - pm_r[k]) > 0.2 for k in pm_r):
+                problems.append(f'{tag}: tee pattern differs from {os.path.basename(paths[("SLIM",150)])}')
+            else:
+                key = (s['pieces']['NECK RIB'][1], len(s['gI']))
+                if key not in maps:
+                    maps[key] = uv_map(ref, s)
+                    print(f'    {tag}: tee meshed differently, remapped onto the reference mesh by pattern position')
+                ids, w = maps[key]
+                s['gP'] = (s['gP'][ids] * w[..., None]).sum(1)
+                s['gU'], s['gI'], s['pieces'] = ref['gU'], ref['gI'], ref['pieces']
+        if ref is not s:
             if len(s['bP']) != len(ref['bP']) or not np.array_equal(s['bI'], ref['bI']):
                 problems.append(f'{tag}: avatar mesh differs')
         if (s['jeans'] is None) != (ref['jeans'] is None):
