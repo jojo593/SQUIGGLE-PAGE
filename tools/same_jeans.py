@@ -1,56 +1,69 @@
-"""Give every sim the same jeans drape, so the eye goes to the tee.
+"""Give every sim the same jeans, fitted to each avatar, so they can be blended like the tee.
 
-Runs on packed fit data (after pack_fit.py, before fix_jeans.py). The jeans are graded
-one size per build, so for each build one clean sim's jeans (SOURCE size and height) are
-scaled to every other avatar: height by body height (floor stays on the floor), width
-and depth by the leg width/depth at knee level. Then run fix_jeans.py to tuck them
-under the tee and out of the skin.  Usage: python tools/same_jeans.py fit
+Runs on packed fit data (after pack_fit.py, before fix_jeans.py). One clean jeans sim
+(SOURCE) is carried onto every avatar by deformation transfer: each jeans point moves with
+the nearest K avatar skin points (hands and forearms left out). The avatars share one mesh,
+so this follows height, build and pose, and every sim's jeans share one mesh too, which lets
+the viewer blend them with the same weights as the tee. Then run fix_jeans.py.
+Needs numpy and scipy.  Usage: python tools/same_jeans.py fit SOURCE.bin SOURCE_META.json [SOURCE_KEY]
 """
 import base64, json, sys
 from pathlib import Path
 import numpy as np
+from scipy.spatial import cKDTree
 
-SOURCE_SIZE, SOURCE_H = '', 180  # M, 180 cm
+K = 12
 
 def load(fit, suf):
     m = json.loads((fit / f'fitmeta{suf}.json').read_text())
     txt = (fit / f'fitdata{suf}.json').read_text()
-    buf = base64.b64decode(txt[txt.index(':"') + 2:txt.rindex('"')])
-    return m, buf
+    return m, base64.b64decode(txt[txt.index(':"') + 2:txt.rindex('"')])
 
-def deq(m, raw, n):
-    return np.array(m['qmin']) + (np.frombuffer(raw, '<i2', n * 3).reshape(-1, 3) + 32768.) * np.array(m['qscale'])
+def deq(m, raw, n, off=0):
+    return np.array(m['qmin']) + (np.frombuffer(raw, '<i2', n * 3, off).reshape(-1, 3) + 32768.) * np.array(m['qscale'])
 
-def frame(b):
+def torso_legs(b, I):
+    """Skin points the jeans may follow: everything below the arms' reach, plus the torso band
+    without the hands and forearms (separate pieces of mesh in that band)."""
     floor, H = b[:, 1].min(), np.ptp(b[:, 1])
-    knee = b[np.abs(b[:, 1] - (floor + 0.3 * H)) < 1.5]
-    return floor, H, knee[:, [0, 2]].mean(0), np.ptp(knee[:, [0, 2]], 0)
+    band = (b[:, 1] > floor + 0.3 * H) & (b[:, 1] < floor + 0.68 * H)
+    T = I.reshape(-1, 3); T = T[band[T].all(1)]
+    parent = np.arange(len(b))
+    def find(x):
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]; x = parent[x]
+        return x
+    for a, c in np.r_[T[:, [0, 1]], T[:, [1, 2]]]:
+        ra, rc = find(a), find(c)
+        if ra != rc: parent[ra] = rc
+    roots = np.array([find(i) for i in np.where(band)[0]])
+    main = np.bincount(roots).argmax()
+    keep = b[:, 1] <= floor + 0.3 * H
+    keep[np.where(band)[0][roots == main]] = True
+    return np.where(keep)[0]
 
-def main(fit):
+def main(fit, src_bin, src_meta, src_key='REG_180'):
     fit = Path(fit)
-    ms, bs = load(fit, SOURCE_SIZE)
-    src = {}
-    for b in ms['builds']:
-        k = f'{b}_{SOURCE_H}'; f = ms['jeans']['files'][k]
-        ab = (fit / ms['jeans']['dir'] / f['name']).read_bytes()
-        P = deq(ms, ab, f['count'])
-        I = np.frombuffer(ab, '<u2', f['tris'] * 3, -(-f['count'] * 6 // 4) * 4)
-        body = deq(ms, bs[ms['layout']['bPos'][k]:], ms['bCount'])
-        src[b] = (P, I, frame(body))
+    sm = json.loads(Path(src_meta).read_text()); f = sm['jeans']['files'][src_key]
+    ab = Path(src_bin).read_bytes()
+    P = deq(sm, ab, f['count']); I = np.frombuffer(ab, '<u2', f['tris'] * 3, -(-f['count'] * 6 // 4) * 4)
+    mM, bM = load(fit, '')
+    bI = np.frombuffer(bM, '<u2', mM['bTris'] * 3, mM['layout']['bIndex']).astype(np.int64)
+    B0 = deq(mM, bM, mM['bCount'], mM['layout']['bPos'][src_key])  # body the source jeans were simmed on
+    ok = torso_legs(B0, bI)
+    d, nn = cKDTree(B0[ok]).query(P, K)
+    w = 1 / (d + 0.5); w /= w.sum(1, keepdims=True); nn = ok[nn]
     for suf in ('_S', '', '_L'):
         m, buf = load(fit, suf); qmin, qs = np.array(m['qmin']), np.array(m['qscale'])
-        for k, f in m['jeans']['files'].items():
-            P, I, (fl0, H0, c0, w0) = src[k.split('_')[0]]
-            fl1, H1, c1, w1 = frame(deq(m, buf[m['layout']['bPos'][k]:], m['bCount']))
-            Q = P.copy()
-            Q[:, 1] = fl1 + (P[:, 1] - fl0) * H1 / H0
-            Q[:, [0, 2]] = c1 + (P[:, [0, 2]] - c0) * (w1 / w0)
+        for k, fj in m['jeans']['files'].items():
+            B1 = deq(m, buf, m['bCount'], m['layout']['bPos'][k])
+            Q = P + (w[..., None] * (B1[nn] - B0[nn])).sum(1)
             q = (np.round((Q - qmin) / qs) - 32768).clip(-32768, 32767).astype('<i2').tobytes()
             data = q + b'\0' * ((-len(q)) % 4) + I.astype('<u2').tobytes()
-            (fit / m['jeans']['dir'] / f['name']).write_bytes(data)
-            f.update(count=len(P), tris=len(I) // 3, bytes=len(data))
+            (fit / m['jeans']['dir'] / fj['name']).write_bytes(data)
+            fj.update(count=len(P), tris=len(I) // 3, bytes=len(data))
         (fit / f'fitmeta{suf}.json').write_text(json.dumps(m, separators=(',', ':')))
-        print(f'size {suf or "_M"}: {len(m["jeans"]["files"])} sims re-dressed')
+        print(f'size {suf or "_M"}: 27 sims dressed from {src_key}')
 
 if __name__ == '__main__':
-    main(sys.argv[1] if len(sys.argv) > 1 else 'fit')
+    main(*sys.argv[1:])
