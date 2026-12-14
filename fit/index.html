@@ -221,20 +221,22 @@ const startFit = async () => {
   const jeans = J ? new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({color:new THREE.Color(J.colour).convertSRGBToLinear(), roughness:0.92, side:THREE.DoubleSide})) : null;
   let jeansF = null, jReady = false;
   if(jeans){ jeans.frustumCulled = false; jeans.visible = false; scene.add(jeans); }
+  let jIndex = null;
   function jeansLoad(k){
-    if(!jCache[k]) jCache[k] = fetch(`${J.dir}/${J.files[k].name}`, FRESH).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(ab => {
-      const f = J.files[k];
-      jPos[k] = new Int16Array(ab, 0, f.count*3);
-      if(!jReady){
-        const g = jeans.geometry;
-        g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(f.count*3), 3));
-        g.setIndex(new THREE.BufferAttribute(new Uint16Array(ab, Math.ceil(f.count*6/4)*4, f.tris*3), 1));
-        jReady = true;
-      }
+    if(!jIndex) jIndex = fetch(`${J.dir}/${J.index}`, FRESH).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(ab => {
+      const g = jeans.geometry;
+      g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(J.count*3), 3));
+      g.setIndex(new THREE.BufferAttribute(new Uint16Array(ab, 0, J.tris*3), 1));
+      jReady = true;
+    }).catch(e => { jIndex = null; throw e; });
+    if(!jCache[k]) jCache[k] = Promise.all([jIndex, fetch(`${J.dir}/${J.files[k].name}`, FRESH).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })]).then(([, ab]) => {
+      jPos[k] = new Int16Array(ab, 0, J.count*3);
       if(jeansF) blendJeans(jeansF);
     }).catch(e => { delete jCache[k]; throw e; });
     return jCache[k];
   }
+  // fetch the other sims' jeans in the background, so dragging the sliders never waits for them
+  async function jeansPreload(){ for(const k of Object.keys(J.files)){ try { await jeansLoad(k); } catch(e) {} } }
   function blendJeans(F){
     const have = F.filter(([b,hh]) => jPos[key(b,hh)]);
     if(!jReady || !have.length) return;
@@ -276,7 +278,7 @@ const startFit = async () => {
   const home = () => { const c = Math.min(HMAX,Math.max(HMIN,h)); frameC = c; cam.position.set(0, c*0.76, HOME_DIST*c/170); controls.target.set(0, c*0.715, 0); controls.update(); };
   // keep the same crop as the height changes: scale the view (target height and camera distance) with the body
   function reframe(){
-    const c = Math.min(HMAX,Math.max(HMIN,h)); if(c === frameC) return;
+    const c = Math.min(HMAX,Math.max(HMIN,sh)); if(c === frameC) return;
     const k = c/frameC, t = controls.target, off = cam.position.clone().sub(t).multiplyScalar(k);
     t.multiplyScalar(k); cam.position.copy(t).add(off); controls.update(); frameC = c;
   }
@@ -301,9 +303,10 @@ const startFit = async () => {
   }
 
   let pending = false, dirty = true;
+  let sh = h, sw = w;  // height and weight on screen; they glide to the slider values so each frame can render
   function update(){
     reframe();
-    const F = frames(h, w);
+    const F = frames(sh, sw);
     blendPos(tee.geometry.attributes.position.array, gP, F, M.gCount);
     blendPos(body.geometry.attributes.position.array, bP, F, M.bCount);
     for(const m of [tee, body]){ m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); }
@@ -335,9 +338,18 @@ const startFit = async () => {
   controls.addEventListener('change', () => dirty = true);
   const resize = () => { const r = stage.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); dirty = true; };
   new ResizeObserver(resize).observe(stage); resize();
-  window.fitDebug = { view: (deg, dist=HOME_DIST) => { home(); const a=deg*Math.PI/180, t=controls.target; cam.position.set(t.x+Math.sin(a)*dist, cam.position.y, t.z+Math.cos(a)*dist); controls.update(); dirty=true; }, set: (hv, wv) => { set(hv, wv); update(); }, setHeat: () => {} };
+  window.fitDebug = { view: (deg, dist=HOME_DIST) => { home(); const a=deg*Math.PI/180, t=controls.target; cam.position.set(t.x+Math.sin(a)*dist, cam.position.y, t.z+Math.cos(a)*dist); controls.update(); dirty=true; }, set: (hv, wv) => { set(hv, wv); sh = h; sw = w; update(); }, setHeat: () => {} };
   update(); $('load').remove();
-  (function loop(){ requestAnimationFrame(loop); controls.update(); if(dirty){ renderer.render(scene, cam); dirty = false; } })();
+  if(jeans) jeansPreload();
+  (function loop(){
+    requestAnimationFrame(loop);
+    if(sh !== h || sw !== w){
+      sh += (h - sh) * 0.25; sw += (w - sw) * 0.25;
+      if(Math.abs(h - sh) < 0.05) sh = h; if(Math.abs(w - sw) < 0.05) sw = w;
+      update();
+    }
+    controls.update(); if(dirty){ renderer.render(scene, cam); dirty = false; }
+  })();
 };
 const go=$('go'); if(new URLSearchParams(location.search).has('autoload')){ go.remove(); startFit(); } else { $('load').hidden=true; go.onclick=()=>{ go.remove(); $('load').hidden=false; startFit(); }; }
 }
