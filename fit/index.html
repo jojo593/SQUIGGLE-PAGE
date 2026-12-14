@@ -271,8 +271,8 @@ const startFit = async () => {
   controls.enableDamping = true; controls.minDistance = 80; controls.maxDistance = 700;
   let heatOn = false, h = 170, w = 70;
   // start (and Reset view) on a close-up of the tee: head to just below the hem; shoppers can zoom out
-  const HOME_DIST = 170;
-  const home = () => { const c = Math.min(HMAX,Math.max(HMIN,h)); cam.position.set(0, c*0.82, HOME_DIST); controls.target.set(0, c*0.77, 0); controls.update(); };
+  const HOME_DIST = 205;
+  const home = () => { const c = Math.min(HMAX,Math.max(HMIN,h)); cam.position.set(0, c*0.79, HOME_DIST); controls.target.set(0, c*0.755, 0); controls.update(); };
   home();
 
   function notesFor(){
