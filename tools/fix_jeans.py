@@ -56,8 +56,7 @@ def main(fit):
             g = deq(np.frombuffer(buf, '<i2', m['gCount'] * 3, L['gPos'][k]))
             b = deq(np.frombuffer(buf, '<i2', m['bCount'] * 3, L['bPos'][k]))
             path = fit / J['dir'] / f['name']; ab = path.read_bytes()
-            off = -(-f['count'] * 6 // 4) * 4
-            jP = deq(np.frombuffer(ab, '<i2', f['count'] * 3))
+            jP = deq(np.frombuffer(ab, '<i2', J['count'] * 3))
             axis = b[(b[:, 1] > jP[:, 1].max() - 20) & (b[:, 1] < jP[:, 1].max())][:, [0, 2]].mean(0)
             bN = outward(b, vnormals(b, bI), axis)
             gN = outward(g, vnormals(g, gI), axis)

@@ -3,7 +3,8 @@
 Runs on packed fit data (after pack_fit.py, before fix_jeans.py). One clean jeans sim
 (SOURCE) is carried onto every avatar by deformation transfer: each jeans point moves with
 the nearest K avatar skin points (hands and forearms left out). The avatars share one mesh,
-so this follows height, build and pose, and every sim's jeans share one mesh too, which lets
+so this follows height, build and pose, and every sim's jeans share one mesh too
+(jeans_{size}/index.bin; each {BUILD}_{h}.bin holds only int16 positions), which lets
 the viewer blend them with the same weights as the tee. Each is then pinned: hem on the
 floor, waistband top at JEANS_TOP of body height. Then run fix_jeans.py.
 Needs numpy and scipy.  Usage: python tools/same_jeans.py fit SOURCE.bin SOURCE_META.json [SOURCE_KEY]
@@ -64,9 +65,10 @@ def main(fit, src_bin, src_meta, src_key='REG_180'):
             lo, top = Q[:, 1].min(), np.percentile(Q[:, 1], 99.9)
             Q[:, 1] = floor + (Q[:, 1] - lo) * (JEANS_TOP * H) / (top - lo)
             q = (np.round((Q - qmin) / qs) - 32768).clip(-32768, 32767).astype('<i2').tobytes()
-            data = q + b'\0' * ((-len(q)) % 4) + I.astype('<u2').tobytes()
-            (fit / m['jeans']['dir'] / fj['name']).write_bytes(data)
-            fj.update(count=len(P), tris=len(I) // 3, bytes=len(data))
+            (fit / m['jeans']['dir'] / fj['name']).write_bytes(q)  # positions only; the mesh is shared
+            fj.clear(); fj.update(name=f'{k}.bin', bytes=len(q))
+        (fit / m['jeans']['dir'] / 'index.bin').write_bytes(I.astype('<u2').tobytes())
+        m['jeans'].update(index='index.bin', count=len(P), tris=len(I) // 3)
         (fit / f'fitmeta{suf}.json').write_text(json.dumps(m, separators=(',', ':')))
         print(f'size {suf or "_M"}: 27 sims dressed from {src_key}')
 
