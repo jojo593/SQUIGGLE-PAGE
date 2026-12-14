@@ -285,29 +285,6 @@ const startFit = async () => {
     controls.target.y += dy; cam.position.y += dy; controls.update(); frameC = c;
   }
 
-  // height ruler beside the avatar: a tick every 5 cm, a number every 10 cm, and a marker at the top of the head
-  const RULER_X = 34, rulerCol = 0x8a8a8a;
-  function label(text, size){
-    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const g = cv.getContext('2d');
-    g.font = '600 40px -apple-system, Helvetica, Arial, sans-serif'; g.fillStyle = '#8a8a8a'; g.textBaseline = 'middle'; g.fillText(text, 4, 32);
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(cv), depthWrite: false, transparent: true}));
-    sp.scale.set(size*4, size, 1); sp.center.set(0, 0.5); return sp;
-  }
-  const ruler = new THREE.Group(); scene.add(ruler);
-  { const pts = [0, 0, 0, 0, 210, 0];
-    for(let y=0; y<=210; y+=5){ const t = y % 10 ? 1.5 : 3; pts.push(0, y, 0, t, y, 0); }
-    ruler.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)), new THREE.LineBasicMaterial({color: rulerCol})));
-    for(let y=10; y<=210; y+=10){ const l = label(String(y), 3.6); l.position.set(4.5, y, 0); ruler.add(l); }
-    ruler.position.x = RULER_X; }
-  const headLine = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0,0,0, RULER_X,0,0], 3)), new THREE.LineDashedMaterial({color: 0x8a8a8a, dashSize: 1.5, gapSize: 1}));
-  headLine.computeLineDistances(); scene.add(headLine);
-  let headLabel = null;
-  function markHead(top){
-    headLine.position.y = top;
-    const txt = `${Math.round(sh)} cm`;
-    if(!headLabel || headLabel.userData.txt !== txt){ if(headLabel) scene.remove(headLabel); headLabel = label(txt, 4.6); headLabel.userData.txt = txt; scene.add(headLabel); }
-    headLabel.position.set(RULER_X - 21, top + 3, 0);
-  }
   home();
 
   function notesFor(){
@@ -336,7 +313,6 @@ const startFit = async () => {
     blendPos(tee.geometry.attributes.position.array, gP, F, M.gCount);
     blendPos(body.geometry.attributes.position.array, bP, F, M.bCount);
     for(const m of [tee, body]){ m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); }
-    { const bp = body.geometry.attributes.position.array; let top = -1e9; for(let i=1;i<bp.length;i+=3) if(bp[i] > top) top = bp[i]; markHead(top); }
     updateJeans(F);
     const col = tee.geometry.attributes.color.array;
     if(heatOn){
