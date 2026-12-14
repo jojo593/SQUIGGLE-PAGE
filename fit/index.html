@@ -272,7 +272,14 @@ const startFit = async () => {
   let heatOn = false, h = 170, w = 70;
   // start (and Reset view) on a close-up of the tee: head to just below the hem; shoppers can zoom out
   const HOME_DIST = 205;
-  const home = () => { const c = Math.min(HMAX,Math.max(HMIN,h)); cam.position.set(0, c*0.76, HOME_DIST); controls.target.set(0, c*0.715, 0); controls.update(); };
+  let frameC = 170;  // body height the camera is framed for
+  const home = () => { const c = Math.min(HMAX,Math.max(HMIN,h)); frameC = c; cam.position.set(0, c*0.76, HOME_DIST*c/170); controls.target.set(0, c*0.715, 0); controls.update(); };
+  // keep the same crop as the height changes: scale the view (target height and camera distance) with the body
+  function reframe(){
+    const c = Math.min(HMAX,Math.max(HMIN,h)); if(c === frameC) return;
+    const k = c/frameC, t = controls.target, off = cam.position.clone().sub(t).multiplyScalar(k);
+    t.multiplyScalar(k); cam.position.copy(t).add(off); controls.update(); frameC = c;
+  }
   home();
 
   function notesFor(){
@@ -295,6 +302,7 @@ const startFit = async () => {
 
   let pending = false, dirty = true;
   function update(){
+    reframe();
     const F = frames(h, w);
     blendPos(tee.geometry.attributes.position.array, gP, F, M.gCount);
     blendPos(body.geometry.attributes.position.array, bP, F, M.bCount);
