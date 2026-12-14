@@ -237,6 +237,7 @@ const startFit = async () => {
   }
   // fetch the other sims' jeans in the background, so dragging the sliders never waits for them
   async function jeansPreload(){ for(const k of Object.keys(J.files)){ try { await jeansLoad(k); } catch(e) {} } }
+  function jeansReady(F){ let ok = jReady; for(const [b,hh] of F){ const k = key(b,hh); if(!jPos[k]){ ok = false; jeansLoad(k).catch(() => {}); } } return ok; }
   function blendJeans(F){
     const have = F.filter(([b,hh]) => jPos[key(b,hh)]);
     if(!jReady || !have.length){ if(jeans.visible){ jeans.visible = false; dirty = true; } return; }  // never show another body's jeans
@@ -306,6 +307,7 @@ const startFit = async () => {
   }
 
   let pending = false, dirty = true;
+  const MAX_STEP = { h: 0.4, w: 0.35 };  // cm and kg per frame (about 24 cm or 21 kg a second)
   let sh = h, sw = w;  // height and weight on screen; they glide to the slider values so each frame can render
   function update(){
     reframe();
@@ -347,9 +349,11 @@ const startFit = async () => {
   (function loop(){
     requestAnimationFrame(loop);
     if(sh !== h || sw !== w){
-      sh += (h - sh) * 0.25; sw += (w - sw) * 0.25;
-      if(Math.abs(h - sh) < 0.05) sh = h; if(Math.abs(w - sw) < 0.05) sw = w;
-      update();
+      // glide at most MAX_STEP per frame, and only once the jeans for the next shape are loaded,
+      // so the tee, body and jeans always render together however fast the slider is dragged
+      const step = (cur, tgt, max) => { const d = (tgt - cur) * 0.12; return Math.abs(tgt - cur) < 0.05 ? tgt : cur + Math.sign(d) * Math.min(Math.abs(d), max); };
+      const nh = step(sh, h, MAX_STEP.h), nw = step(sw, w, MAX_STEP.w);
+      if(!jeans || jeansReady(frames(nh, nw))){ sh = nh; sw = nw; update(); }
     }
     controls.update(); if(dirty){ renderer.render(scene, cam); dirty = false; }
   })();
