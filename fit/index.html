@@ -270,7 +270,9 @@ const startFit = async () => {
   const controls = new THREE.OrbitControls(cam, renderer.domElement);
   controls.enableDamping = true; controls.minDistance = 80; controls.maxDistance = 700;
   let heatOn = false, h = 170, w = 70;
-  const home = () => { const c = Math.min(HMAX,Math.max(HMIN,h)); cam.position.set(0, c*0.77, 330); controls.target.set(0, c*0.68, 0); controls.update(); };
+  // start (and Reset view) on a close-up of the tee: head to just below the hem; shoppers can zoom out
+  const HOME_DIST = 205;
+  const home = () => { const c = Math.min(HMAX,Math.max(HMIN,h)); cam.position.set(0, c*0.76, HOME_DIST); controls.target.set(0, c*0.715, 0); controls.update(); };
   home();
 
   function notesFor(){
@@ -325,7 +327,7 @@ const startFit = async () => {
   controls.addEventListener('change', () => dirty = true);
   const resize = () => { const r = stage.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); dirty = true; };
   new ResizeObserver(resize).observe(stage); resize();
-  window.fitDebug = { view: (deg, dist=330) => { home(); const a=deg*Math.PI/180, t=controls.target; cam.position.set(t.x+Math.sin(a)*dist, cam.position.y, t.z+Math.cos(a)*dist); controls.update(); dirty=true; }, set: (hv, wv) => { set(hv, wv); update(); }, setHeat: () => {} };
+  window.fitDebug = { view: (deg, dist=HOME_DIST) => { home(); const a=deg*Math.PI/180, t=controls.target; cam.position.set(t.x+Math.sin(a)*dist, cam.position.y, t.z+Math.cos(a)*dist); controls.update(); dirty=true; }, set: (hv, wv) => { set(hv, wv); update(); }, setHeat: () => {} };
   update(); $('load').remove();
   (function loop(){ requestAnimationFrame(loop); controls.update(); if(dirty){ renderer.render(scene, cam); dirty = false; } })();
 };
