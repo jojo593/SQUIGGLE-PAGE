@@ -303,7 +303,7 @@ const startFit = async () => {
     return [
       ['Chest', chestTxt],
       ['Length', `Hem sits about ${Math.max(0,hem).toFixed(0)} cm below the top of your hips: ${lenWord}.`],
-    ].concat(ch > 102 ? [['Sleeves', 'Sleeves sit close around the upper arm on a fuller build.']] : []);
+    ];
   }
 
   let pending = false, dirty = true;
