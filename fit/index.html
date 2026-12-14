@@ -239,7 +239,7 @@ const startFit = async () => {
   async function jeansPreload(){ for(const k of Object.keys(J.files)){ try { await jeansLoad(k); } catch(e) {} } }
   function blendJeans(F){
     const have = F.filter(([b,hh]) => jPos[key(b,hh)]);
-    if(!jReady || !have.length) return;
+    if(!jReady || !have.length){ if(jeans.visible){ jeans.visible = false; dirty = true; } return; }  // never show another body's jeans
     const tot = have.reduce((s, f) => s + f[2], 0);
     const P = jeans.geometry.attributes.position.array; P.fill(0);
     for(const [b,hh,wt] of have){ const q = jPos[key(b,hh)], w = wt/tot; for(let i=0;i<P.length;i++) P[i] += w*q[i]; }
