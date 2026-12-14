@@ -239,7 +239,7 @@ const startFit = async () => {
   async function jeansPreload(){ for(const k of Object.keys(J.files)){ try { await jeansLoad(k); } catch(e) {} } }
   function blendJeans(F){
     const have = F.filter(([b,hh]) => jPos[key(b,hh)]);
-    if(!jReady || !have.length) return;
+    if(!jReady || !have.length){ if(jeans.visible){ jeans.visible = false; dirty = true; } return; }  // never show another body's jeans
     const tot = have.reduce((s, f) => s + f[2], 0);
     const P = jeans.geometry.attributes.position.array; P.fill(0);
     for(const [b,hh,wt] of have){ const q = jPos[key(b,hh)], w = wt/tot; for(let i=0;i<P.length;i++) P[i] += w*q[i]; }
@@ -275,12 +275,38 @@ const startFit = async () => {
   // start (and Reset view) on a close-up of the tee: head to just below the hem; shoppers can zoom out
   const HOME_DIST = 205;
   let frameC = 170;  // body height the camera is framed for
-  const home = () => { const c = Math.min(HMAX,Math.max(HMIN,h)); frameC = c; cam.position.set(0, c*0.76, HOME_DIST*c/170); controls.target.set(0, c*0.715, 0); controls.update(); };
-  // keep the same crop as the height changes: scale the view (target height and camera distance) with the body
+  // real scale: the camera distance never changes, so a 150 cm avatar looks smaller than a 200 cm one.
+  // The view only slides up or down with the body so the head and tee hem stay in the close-up.
+  const VIEW_DIST = HOME_DIST*200/170, viewY = c => c*0.715;
+  const home = () => { const c = Math.min(HMAX,Math.max(HMIN,h)); frameC = c; controls.target.set(0, viewY(c), 0); cam.position.set(0, viewY(c) + 0.045*200, VIEW_DIST); controls.update(); };
   function reframe(){
     const c = Math.min(HMAX,Math.max(HMIN,sh)); if(c === frameC) return;
-    const k = c/frameC, t = controls.target, off = cam.position.clone().sub(t).multiplyScalar(k);
-    t.multiplyScalar(k); cam.position.copy(t).add(off); controls.update(); frameC = c;
+    const dy = viewY(c) - viewY(frameC);
+    controls.target.y += dy; cam.position.y += dy; controls.update(); frameC = c;
+  }
+
+  // height ruler beside the avatar: a tick every 5 cm, a number every 10 cm, and a marker at the top of the head
+  const RULER_X = 34, rulerCol = 0x8a8a8a;
+  function label(text, size){
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const g = cv.getContext('2d');
+    g.font = '600 40px -apple-system, Helvetica, Arial, sans-serif'; g.fillStyle = '#8a8a8a'; g.textBaseline = 'middle'; g.fillText(text, 4, 32);
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({map: new THREE.CanvasTexture(cv), depthWrite: false, transparent: true}));
+    sp.scale.set(size*4, size, 1); sp.center.set(0, 0.5); return sp;
+  }
+  const ruler = new THREE.Group(); scene.add(ruler);
+  { const pts = [0, 0, 0, 0, 210, 0];
+    for(let y=0; y<=210; y+=5){ const t = y % 10 ? 1.5 : 3; pts.push(0, y, 0, t, y, 0); }
+    ruler.add(new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)), new THREE.LineBasicMaterial({color: rulerCol})));
+    for(let y=10; y<=210; y+=10){ const l = label(String(y), 3.6); l.position.set(4.5, y, 0); ruler.add(l); }
+    ruler.position.x = RULER_X; }
+  const headLine = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0,0,0, RULER_X,0,0], 3)), new THREE.LineDashedMaterial({color: 0x8a8a8a, dashSize: 1.5, gapSize: 1}));
+  headLine.computeLineDistances(); scene.add(headLine);
+  let headLabel = null;
+  function markHead(top){
+    headLine.position.y = top;
+    const txt = `${Math.round(sh)} cm`;
+    if(!headLabel || headLabel.userData.txt !== txt){ if(headLabel) scene.remove(headLabel); headLabel = label(txt, 4.6); headLabel.userData.txt = txt; scene.add(headLabel); }
+    headLabel.position.set(RULER_X - 21, top + 3, 0);
   }
   home();
 
@@ -310,6 +336,7 @@ const startFit = async () => {
     blendPos(tee.geometry.attributes.position.array, gP, F, M.gCount);
     blendPos(body.geometry.attributes.position.array, bP, F, M.bCount);
     for(const m of [tee, body]){ m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals(); }
+    { const bp = body.geometry.attributes.position.array; let top = -1e9; for(let i=1;i<bp.length;i+=3) if(bp[i] > top) top = bp[i]; markHead(top); }
     updateJeans(F);
     const col = tee.geometry.attributes.color.array;
     if(heatOn){
@@ -338,7 +365,7 @@ const startFit = async () => {
   controls.addEventListener('change', () => dirty = true);
   const resize = () => { const r = stage.getBoundingClientRect(); renderer.setSize(r.width, r.height, false); cam.aspect = r.width / r.height; cam.updateProjectionMatrix(); dirty = true; };
   new ResizeObserver(resize).observe(stage); resize();
-  window.fitDebug = { view: (deg, dist=HOME_DIST) => { home(); const a=deg*Math.PI/180, t=controls.target; cam.position.set(t.x+Math.sin(a)*dist, cam.position.y, t.z+Math.cos(a)*dist); controls.update(); dirty=true; }, set: (hv, wv) => { set(hv, wv); sh = h; sw = w; update(); }, setHeat: () => {} };
+  window.fitDebug = { view: (deg, dist=VIEW_DIST) => { home(); const a=deg*Math.PI/180, t=controls.target; cam.position.set(t.x+Math.sin(a)*dist, cam.position.y, t.z+Math.cos(a)*dist); controls.update(); dirty=true; }, set: (hv, wv) => { set(hv, wv); sh = h; sw = w; update(); }, setHeat: () => {} };
   update(); $('load').remove();
   if(jeans) jeansPreload();
   (function loop(){
