@@ -29,6 +29,7 @@ main{max-width:1240px;margin:0 auto;padding:8px 16px 32px;display:grid;grid-temp
 #hint{position:absolute;left:12px;bottom:10px;font-size:13px;color:var(--grey)}
 </style>
 <header>
+  <p class="credit">3D fit powered by <img class="logo" src="catchsomesunshine.png" alt="catch some sunshine"></p>
   <h1>See how it fits</h1>
   <p>Fitted tee · size <span id="szl">M</span></p>
 </header>
@@ -60,7 +61,7 @@ button:focus-visible,input:focus-visible{outline:3px solid var(--accent);outline
 .note b{font-size:15px}
 .note span{font-size:16px}
 .fixed{font-size:14px;color:var(--grey)}
-.credit{opacity:.7;letter-spacing:.02em;margin-top:8px}
+header p.credit{flex-basis:100%;font-size:11px;opacity:.7;letter-spacing:.02em;margin:0}
 .credit .logo{height:1em;width:auto;vertical-align:-0.12em;margin-left:.25em}
 #warn{color:var(--grey);font-size:14px;min-height:1em}
 .slider{margin-bottom:22px}
@@ -126,7 +127,6 @@ button{min-height:30px;padding:3px 9px;font-size:12px;border-width:1.5px}
   </div>
   <div class="notes" id="notes" aria-live="polite"></div>
   <p class="fixed">Move the sliders to match your height and weight. Preview only: body shape is estimated from your height and weight.</p>
-  <p class="fixed credit">3D fit powered by <img class="logo" src="catchsomesunshine.png" alt="catch some sunshine"></p>
 </aside>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/three@0.147.0/build/three.min.js"></script>
