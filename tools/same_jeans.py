@@ -40,7 +40,11 @@ def torso_legs(b, I):
         ra, rc = find(a), find(c)
         if ra != rc: parent[ra] = rc
     roots = np.array([find(i) for i in np.where(band)[0]])
-    main = np.bincount(roots).argmax()
+    # the torso is the piece centred on the body; by vertex count the hands can outweigh it
+    # (MakeHuman avatars have detailed fingers)
+    idx = np.where(band)[0]; cx = np.median(b[idx, 0])
+    big = [r for r in np.unique(roots) if (roots == r).sum() > 100]
+    main = min(big, key=lambda r: np.abs(b[idx[roots == r], 0] - cx).mean())
     keep = b[:, 1] <= floor + 0.3 * H
     keep[np.where(band)[0][roots == main]] = True
     return np.where(keep)[0]

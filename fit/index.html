@@ -162,14 +162,23 @@ function heat(s){ // % -> rgb
   return stops[stops.length-1][1].map(v=>v/255);
 }
 
-// Sizes with simulation data. Each size's files are written by tools/pack_fit.py.
+// Which avatars the shopper sees. Each set lives in its own folder, written by tools/pack_fit.py:
+//   'mh'  = MakeHuman avatars (CC0, free for commercial use), files in fit/mh/
+//   'clo' = the original CLO3D stock avatars, files in fit/ (kept so we can switch back)
+// To switch back to the old avatars for everyone, change DEFAULT_AVATARS to 'clo'.
+// Any visitor can also compare with ?avatars=clo or ?avatars=mh in the page address.
+const DEFAULT_AVATARS = 'mh';
+const AVATAR_DIRS = { mh: 'mh/', clo: '' };
+const QS = new URLSearchParams(location.search);
+const AVATARS = AVATAR_DIRS[QS.get('avatars')] !== undefined ? QS.get('avatars') : DEFAULT_AVATARS;
+const DIR = AVATAR_DIRS[AVATARS];
+// Sizes with simulation data.
 const SIZE_FILES = {
-  S: ['fitmeta_S.json', 'fitdata_S.json'],
-  M: ['fitmeta.json', 'fitdata.json'],
-  L: ['fitmeta_L.json', 'fitdata_L.json'],
+  S: [DIR + 'fitmeta_S.json', DIR + 'fitdata_S.json'],
+  M: [DIR + 'fitmeta.json', DIR + 'fitdata.json'],
+  L: [DIR + 'fitmeta_L.json', DIR + 'fitdata_L.json'],
 };
 const SIZE_ORDER = ['S', 'M', 'L'];
-const QS = new URLSearchParams(location.search);
 const SIZE = SIZE_FILES[QS.get('size')] ? QS.get('size') : 'M';
 $('szl').textContent = SIZE;
 for (const btn of document.querySelectorAll('.sizes button')) {
@@ -226,13 +235,13 @@ const startFit = async () => {
   if(jeans){ jeans.frustumCulled = false; jeans.visible = false; scene.add(jeans); }
   let jIndex = null;
   function jeansLoad(k){
-    if(!jIndex) jIndex = fetch(`${J.dir}/${J.index}`, FRESH).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(ab => {
+    if(!jIndex) jIndex = fetch(`${DIR}${J.dir}/${J.index}`, FRESH).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); }).then(ab => {
       const g = jeans.geometry;
       g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(J.count*3), 3));
       g.setIndex(new THREE.BufferAttribute(new Uint16Array(ab, 0, J.tris*3), 1));
       jReady = true;
     }).catch(e => { jIndex = null; throw e; });
-    if(!jCache[k]) jCache[k] = Promise.all([jIndex, fetch(`${J.dir}/${J.files[k].name}`, FRESH).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })]).then(([, ab]) => {
+    if(!jCache[k]) jCache[k] = Promise.all([jIndex, fetch(`${DIR}${J.dir}/${J.files[k].name}`, FRESH).then(r => { if(!r.ok) throw new Error(r.status); return r.arrayBuffer(); })]).then(([, ab]) => {
       jPos[k] = new Int16Array(ab, 0, J.count*3);
       if(jeansF) blendJeans(jeansF);
     }).catch(e => { delete jCache[k]; throw e; });
