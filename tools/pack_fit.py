@@ -47,7 +47,9 @@ GRADED = {
 TOL = {'chest_garment': 1.0, 'length': 1.0, 'sleeve': 0.5}  # GRADED SPEC TOL +/-
 HEIGHT_TOL = 1.0
 STRAIN_MIN, STRAIN_STEP = -20.0, 0.5  # byte = (strain% - MIN) / STEP
-AVATAR_PARTS = {'body', 'eye_L', 'eye_R', 'eyelash_L', 'eyelash_R', 'tooth'}
+AVATAR_PARTS = {'body', 'eye_L', 'eye_R', 'eyelash_L', 'eyelash_R', 'tooth', 'Obj_Avatar_Shape'}
+MH_BODY = 'Obj_Avatar_Shape'  # MakeHuman avatar (CC0) as imported into CLO
+ANCHOR_Z = -50.0  # cm; the MakeHuman CLO_IMPORT OBJs carry a 1 cm ball on the floor behind the body
 JEANS_CELL = 0.6  # cm, vertex clustering cell for the jeans
 JEANS_COLOUR = '#404042'
 JEANS_TOP = 0.563  # waistband top as a share of body height (jojo's low-waist anchor)
@@ -140,7 +142,12 @@ def read_sim(path):
             raise ValueError(f'{path}: {name} has no UVs (pattern coordinates)')
         pieces[name] = [off, off + len(p)]
         P.append(p); U.append(uv); I.append(idx + off); off += len(p)
-    bp, _, bidx = g.mesh(g.node('body'))
+    names = {n.get('name') for n in g.j['nodes'] if 'mesh' in n}
+    if 'body' in names:
+        bp, _, bidx = g.mesh(g.node('body'))
+    else:
+        bp, _, bidx = g.mesh(g.node(MH_BODY))
+        bp, bidx = drop_anchor(bp, bidx)
     jP, jI, off = [], [], 0
     for ni, n in enumerate(g.j['nodes']):
         if 'mesh' in n and n.get('name') not in PIECES and n.get('name') not in AVATAR_PARTS:
@@ -151,6 +158,15 @@ def read_sim(path):
         jeans = (anchor_jeans(jeans[0], bp), jeans[1])
     return dict(gP=np.concatenate(P), gU=np.concatenate(U), gI=np.concatenate(I),
                 pieces=pieces, bP=bp, bI=bidx, jeans=jeans)
+
+def drop_anchor(P, I):
+    """Remove the placement ball the MakeHuman CLO_IMPORT OBJs carry (it keeps CLO's
+    import re-centring from moving the body) and re-index the triangles."""
+    keep = P[:, 2] > ANCHOR_Z
+    T = I.reshape(-1, 3)
+    T = T[keep[T].all(1)]
+    new = np.cumsum(keep) - 1
+    return P[keep], new[T].ravel()
 
 def anchor_jeans(P, body):
     """Put every sim's jeans at the same body point: waistband top at JEANS_TOP of body height,

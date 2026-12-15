@@ -4,6 +4,7 @@ Runs on the packed fit data (fit/fitmeta*.json, fitdata*.json, jeans_*/), after 
 For every sim:
   1. jeans points above the crotch that sit just inside the avatar's skin are pushed out to BODY_GAP cm above it
      (less than 3 cm deep; the avatar showed through at the fly and hips once the jeans were anchored);
+     upper-leg points (LEG_FROM to HIP_FROM) the same, one thigh at a time;
   2. jeans points above the tee hem that sit outside the tee are pulled in to TEE_GAP cm
      under it (bits of waistband showed through the tee on fuller builds).
 Needs numpy and scipy.  Usage: python tools/fix_jeans.py fit
@@ -12,8 +13,10 @@ import base64, json, sys
 from pathlib import Path
 import numpy as np
 from scipy.spatial import cKDTree
+from same_jeans import torso_legs
 
 BODY_GAP, TEE_GAP, REACH = 0.35, 0.6, 3.0  # cm
+LEG_FROM = 0.30  # upper legs from here up to HIP_FROM are pushed out leg by leg
 HIP_FROM = 0.44  # only push jeans out of the body above this share of body height (about the crotch)
 
 def vnormals(P, I):
@@ -64,6 +67,18 @@ def main(fit):
             floor, H = b[:, 1].min(), np.ptp(b[:, 1])
             hips = jP[:, 1] > floor + HIP_FROM * H  # legs are left alone: there the nearest skin can be the other leg
             nb = sum(push(jP, b, bN, BODY_GAP, False, hips) for _ in range(2))
+            # upper legs: push out of each thigh separately, so the nearest skin is never the other leg
+            # (MakeHuman thighs are fuller at the front than the old avatar and showed through)
+            cx = np.median(b[b[:, 1] > floor + HIP_FROM * H][:, 0])
+            body_ok = np.zeros(len(b), bool); body_ok[torso_legs(b, bI)] = True  # no hands or arms
+            for side in (-1, 1):
+                bs = (b[:, 1] > floor + LEG_FROM * H) & ((b[:, 0] - cx) * side > 0) & body_ok
+                ji = (jP[:, 1] > floor + LEG_FROM * H) & ~hips & ((jP[:, 0] - cx) * side > 0)
+                legN = outward(b[bs], bN[bs], b[bs & (b[:, 1] < floor + HIP_FROM * H)][:, [0, 2]].mean(0))
+                sub = jP[ji]
+                nb += sum(push(sub, b[bs], legN, BODY_GAP, False) for _ in range(2))
+                jP[ji] = sub
+            # tuck under the tee last: above the hem the tee hides the skin anyway
             nt = sum(push(jP, g, gN, TEE_GAP, True, jP[:, 1] > hem - 1) for _ in range(2))
             q = (np.round((jP - qmin) / qs) - 32768).clip(-32768, 32767).astype('<i2').tobytes()
             path.write_bytes(q + ab[len(q):])
